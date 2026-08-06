@@ -174,20 +174,23 @@ class FederationPipeline:
             with conn.cursor() as cur:
                 insert_federation_sql = """
                     INSERT INTO federations (
-                        name, 
-                        prefecture_code, 
+                        name,
+                        code,
+                        prefecture_code,
                         region_id
                     )
                     SELECT 
-                        %s, 
-                        %s, 
+                        %s,
+                        %s,
+                        %s,
                         (SELECT id FROM regions WHERE name_ja LIKE %s || '%%')
-                    ON CONFLICT (name) 
+                    ON CONFLICT (code)
                     DO NOTHING;
                 """
 
                 cur.execute(insert_federation_sql, (
                     item['name'],
+                    item['code'],
                     item['prefecture_code'],
                     item['region_name']
                 ))

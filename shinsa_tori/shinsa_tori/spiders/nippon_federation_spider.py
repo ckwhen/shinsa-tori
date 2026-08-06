@@ -1,7 +1,7 @@
 import scrapy
 import re
 
-from shared.constants import PREFECTURE_MAP
+from shared.constants import PREFECTURE_MAP, PREFECTURE_FEDERATION_MAP
 from shinsa_tori.items import FederationItem
 from shinsa_tori.utils import convert_full_to_half
 
@@ -33,9 +33,11 @@ class NipponFederationSpider(scrapy.Spider):
                 clean_name = convert_full_to_half(raw_name.strip())
 
                 prefecture_code = None
+                pref_federation_code = None
                 for pref_name, code in PREFECTURE_MAP.items():
                     if pref_name in clean_name:
                         prefecture_code = code
+                        pref_federation_code = PREFECTURE_FEDERATION_MAP.get(pref_name)
                         break
 
                 if prefecture_code == "JP-01":
@@ -49,6 +51,7 @@ class NipponFederationSpider(scrapy.Spider):
 
                     yield FederationItem(
                         name=name,
+                        code=pref_federation_code,
                         prefecture_code=prefecture_code,
                         region_name=region_name,
                     )
@@ -56,19 +59,21 @@ class NipponFederationSpider(scrapy.Spider):
     def handle_hokkaido(self, region_name):
         yield FederationItem(
             name="北海道弓道連盟",
+            code="hokkaido",
             prefecture_code="JP-01",
             region_name=region_name
         )
 
         hokkaido_subs = [
-            "札幌弓道連盟",
-            "恵庭弓道連盟",
-            "小樽弓道連盟",
-            "千歳弓道連盟"
+            ("札幌弓道連盟", "sapporo"),
+            ("恵庭弓道連盟", "eniwa"),
+            ("小樽弓道連盟", "otaru"),
+            ("千歳弓道連盟", "chitose")
         ]
-        for name in hokkaido_subs:
+        for name, code in hokkaido_subs:
             yield FederationItem(
                 name=name,
+                code=code,
                 prefecture_code="JP-01",
                 region_name=region_name
             )
@@ -76,18 +81,20 @@ class NipponFederationSpider(scrapy.Spider):
     def handle_tokyo(self, region_name):
         yield FederationItem(
             name="東京都弓道連盟",
+            code="tokyo",
             prefecture_code="JP-13",
             region_name=region_name
         )
 
         tokyo_subs = [
-            "東京都弓道連盟 第一地区",
-            "東京都弓道連盟 第二地区",
-            "東京都弓道連盟 第三地区",
+            ("東京都弓道連盟 第一地区", "tokyo-dist-1"),
+            ("東京都弓道連盟 第二地区", "tokyo-dist-2"),
+            ("東京都弓道連盟 第三地区", "tokyo-dist-3"),
         ]
-        for name in tokyo_subs:
+        for name, code in tokyo_subs:
             yield FederationItem(
                 name=name,
+                code=code,
                 prefecture_code="JP-13",
                 region_name=region_name
             )
