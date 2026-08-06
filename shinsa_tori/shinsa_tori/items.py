@@ -30,5 +30,6 @@ class KyudojoItem(scrapy.Item):
 
 class FederationItem(scrapy.Item):
     name = scrapy.Field()
+    code = scrapy.Field()
     prefecture_code = scrapy.Field()
     region_name = scrapy.Field()
