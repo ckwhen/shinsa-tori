@@ -42,6 +42,7 @@ def extract_pdf_tables(prefecture):
     # 定義輸入與輸出路徑
     input_dir = Path(extract_settings.get("download_folder", "./shinsa_tori/downloads"))
     pdf_dir = input_dir / "full"
+    raw_dir = input_dir / "raw"
 
     logger.debug(f"[{prefecture}] Scanning input file directory: '{pdf_dir}'")
 
@@ -112,13 +113,8 @@ def extract_pdf_tables(prefecture):
             logger.exception(f"[{prefecture}] Skip file | Failed to extract tables from: '{pdf_path.name}'")
             continue
 
-        # RAW CSV 初始設定
-        raw_table_path = Path(
-            extract_settings.get(
-                "raw_table_path", 
-                f"./shinsa_tori/downloads/{file_year}_{prefecture}_raw.csv"
-            )
-        )
+        # RAW CSV 沿用來源 PDF 主檔名，避免同地區多份 PDF 互相覆寫
+        raw_table_path = raw_dir / f"{pdf_path.stem}.csv"
         raw_table_path.parent.mkdir(parents=True, exist_ok=True)
 
         logger.debug(f"[{prefecture}] Writing records to disk: '{raw_table_path}'")
@@ -128,7 +124,7 @@ def extract_pdf_tables(prefecture):
             writer.writerow(csv_headers)
             writer.writerows(raw_pdf_items)
 
-    logger.info(f"[{prefecture}] Extraction pipeline finished | Total tables extracted: {total_tables_extracted} | Output file: '{raw_table_path.resolve() if raw_table_path else 'None'}'")
+    logger.info(f"[{prefecture}] Extraction pipeline finished | Total tables extracted: {total_tables_extracted} | Output folder: '{raw_dir.resolve()}'")
 
 if __name__ == "__main__":
     # 局部除錯
