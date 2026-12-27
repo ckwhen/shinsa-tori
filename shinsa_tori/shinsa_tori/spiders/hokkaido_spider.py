@@ -39,5 +39,6 @@ class HokkaidoSpider(scrapy.Spider):
         yield DocumentItem(
             file_urls=[absolute_url],
             title="hokkaido",
-            year=current_ce_year
+            year=current_ce_year,
+            source_page_url=response.url
         )

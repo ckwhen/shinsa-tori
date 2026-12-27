@@ -79,7 +79,7 @@ class TokyoDistrictThreeSpiderSpider(scrapy.Spider):
                 shinsa_dicts.append(shinsa_dict)
 
         for shinsa in shinsa_dicts:
-            yield ShinsaItem(**shinsa)
+            yield ShinsaItem(**shinsa, source_page_url=response.url)
 
     def parse_target_ranks(self, target_text):
         accepted_ranks = []

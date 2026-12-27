@@ -138,7 +138,11 @@ class IshikawaSpider(scrapy.Spider):
                 yield scrapy.Request(
                     url=requirement_url,
                     callback=self.parse_pdf,
-                    meta={"row_data": row_data},
+                    meta={
+                        "row_data": row_data,
+                        "source_url": requirement_url,
+                        "source_page_url": response.url,
+                    },
                     dont_filter=True, 
                 )
 
@@ -210,6 +214,8 @@ class IshikawaSpider(scrapy.Spider):
                         "month": month,
                         "day": day,
                         "ranks_text": ranks_text,
+                        "source_url": response.meta["source_url"],
+                        "source_page_url": response.meta["source_page_url"],
                     }
                     parsed_items.append(parsed_item)
 
@@ -273,5 +279,7 @@ class IshikawaSpider(scrapy.Spider):
             start_at = shinsa.start_at,
             delivery_method_type = shinsa.delivery_method_type,
             federation_name = FEDERATION_NAME,
-            ranks = parsed_ranks
+            ranks = parsed_ranks,
+            source_url = row_data["source_url"],
+            source_page_url = row_data["source_page_url"]
         )

@@ -6,6 +6,7 @@ class DocumentItem(scrapy.Item):
 
     title = scrapy.Field()
     year = scrapy.Field()
+    source_page_url = scrapy.Field()
 
 class ShinsaItem(scrapy.Item):
     id = scrapy.Field()
@@ -17,6 +18,8 @@ class ShinsaItem(scrapy.Item):
     delivery_method_type = scrapy.Field()
     note = scrapy.Field()
     federation_name = scrapy.Field()
+    source_url = scrapy.Field()
+    source_page_url = scrapy.Field()
 
     ranks = scrapy.Field()
 

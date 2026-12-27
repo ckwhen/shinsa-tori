@@ -1,10 +1,27 @@
 import csv
+import json
 import pdfplumber
 
 from loguru import logger
 from pathlib import Path
 from configs import config_helper
 from shared.log_helper import setup_global_logger
+
+def load_source_urls(pdf_path):
+    """
+    讀取 PDF 旁的同名 .json，回傳 (source_url, source_page_url)。
+    沒有 .json 代表手動檔案或舊檔案，網址留空；.json 損壞則報錯，不當成空白。
+    """
+    source_info_path = pdf_path.with_suffix(".json")
+    if not source_info_path.exists():
+        logger.info(f"No source info file for '{pdf_path.name}' | Source URLs left blank")
+        return "", ""
+
+    try:
+        source_info = json.loads(source_info_path.read_text(encoding="utf-8"))
+        return source_info["source_url"], source_info["source_page_url"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise ValueError(f"Invalid source info file: '{source_info_path}'") from e
 
 def stream_pdf_rows(pdf):
     """
@@ -63,7 +80,7 @@ def extract_pdf_tables(prefecture):
         "page_number",
         "table_index",
         "row_index"
-    ] + [f"col_{i}" for i in range(10)]
+    ] + [f"col_{i}" for i in range(10)] + ["source_url", "source_page_url"]
 
     total_tables_extracted = 0
 
@@ -76,6 +93,7 @@ def extract_pdf_tables(prefecture):
         file_year = parts[0] if len(parts) >= 3 else "9999"
         url_hash = parts[-1] if len(parts) >= 3 else "unknown"
         pref_name = "_".join(parts[1:-1]) if len(parts) >= 3 else file_name_without_ext
+        source_url, source_page_url = load_source_urls(pdf_path)
 
         raw_pdf_items = []
 
@@ -105,7 +123,7 @@ def extract_pdf_tables(prefecture):
                         page_num,
                         t_idx,
                         r_idx
-                    ] + clean_row)
+                    ] + clean_row + [source_url, source_page_url])
 
             logger.info(f"[{prefecture}] Parsed file successfully: '{pdf_path.name}' | Extracted {len(raw_pdf_items)} rows")
 
