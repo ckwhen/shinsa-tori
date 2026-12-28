@@ -79,7 +79,7 @@ def transform_raw_data(prefecture):
 
     try:
         df_list = [
-            pd.read_csv(csv_path, encoding="utf-8-sig", encoding_errors="replace")
+            pd.read_csv(csv_path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
             for csv_path in raw_csv_files
         ]
         raw_df = pd.concat(df_list, ignore_index=True)
@@ -87,10 +87,9 @@ def transform_raw_data(prefecture):
         logger.exception(f"[{prefecture}] DataFrame merge failed: Pandas I/O or concatenation error")
         raise e
 
-    # 鎖定目標檔案（以第一個檔案為基準作為日誌上下文）
-    csv_path = raw_csv_files[0]
+    source_names = ", ".join(csv_path.name for csv_path in raw_csv_files)
 
-    logger.info(f"[{prefecture}] DataFrame merged successfully | Total raw rows: {len(raw_df)} | Primary baseline file: '{csv_path.name}'")
+    logger.info(f"[{prefecture}] DataFrame merged successfully | Total raw rows: {len(raw_df)} | Source files: {source_names}")
 
     # =====================================================================
     # Preparation
@@ -108,14 +107,17 @@ def transform_raw_data(prefecture):
     ranks_parse_type = str(ranks_setup.get("parse_type", ""))
     ranks_text_regexs = ranks_setup.get("text_regexs")
 
-    current_year = csv_path.name.split("_")[0]
-
-    # 將 RAW CSV 轉成 DataFrame
-    logger.debug(f"[{prefecture}] Loading csv string profile from: '{csv_path.name}'")
-    raw_df = pd.read_csv(csv_path, dtype=str, keep_default_na=False)
     if raw_df.empty:
-        logger.error(f"[{prefecture}] Data validation error: Source DataFrame is completely empty from '{csv_path.name}'")
-        raise ValueError(f"Source raw data file is empty: {csv_path.name}")
+        logger.error(f"[{prefecture}] Data validation error: Merged DataFrame is completely empty from: {source_names}")
+        raise ValueError(f"Source raw data files are empty: {source_names}")
+
+    # 一次只輸出一個年份的檔案，混合多個年份時停止，不猜測
+    file_years = sorted(raw_df["file_year"].unique())
+    if len(file_years) > 1:
+        logger.error(f"[{prefecture}] Data validation error: Multiple file years found: {', '.join(file_years)} | Source files: {source_names}")
+        raise ValueError(f"Multiple file years found for {prefecture}: {', '.join(file_years)}")
+
+    current_year = file_years[0]
 
     clean_df = raw_df.copy()
 
@@ -128,8 +130,8 @@ def transform_raw_data(prefecture):
         for col in existing_ffill_cols:
             clean_df[col] = clean_df[col].replace(r"^\s*$", np.nan, regex=True)
 
-        # 進行向下填補
-        clean_df[existing_ffill_cols] = clean_df[existing_ffill_cols].ffill()
+        # 進行向下填補（依來源檔分組，避免前一份的值填入下一份）
+        clean_df[existing_ffill_cols] = clean_df.groupby(raw_df["file_name"])[existing_ffill_cols].ffill()
         
         # 防呆: 將 NaN 轉回空字串
         clean_df[existing_ffill_cols] = clean_df[existing_ffill_cols].fillna("")
@@ -161,7 +163,8 @@ def transform_raw_data(prefecture):
 
     # 取得每列平均有效資料格數，用以清除無效行
     valid_cells_per_row = ((clean_df != "") & clean_df.notna()).sum(axis=1)
-    mean_valid_cells = valid_cells_per_row.mean()
+    # 依來源檔各自計算平均，避免各檔的疏密互相影響
+    mean_valid_cells = valid_cells_per_row.groupby(raw_df["file_name"]).transform("mean")
     dynamic_threshold = mean_valid_cells - EMPTY_CELLS_TOLERANCE
 
     # 執行密度過濾
@@ -188,10 +191,17 @@ def transform_raw_data(prefecture):
         logger.debug(f"[{prefecture}] Blocklist match pattern: '{deny_pattern}' | Detected noise rows: {is_any_deny.sum()}")
         clean_df = clean_df[~is_any_deny]
 
-    logger.debug(f"[{prefecture}] Dynamic density threshold filtration applied | Threshold: {dynamic_threshold:.2f} | Remaining rows: {after_density_count}")
+    thresholds = dynamic_threshold.groupby(raw_df["file_name"]).first().round(2).to_dict()
+    logger.debug(f"[{prefecture}] Dynamic density threshold filtration applied | Thresholds: {thresholds} | Remaining rows: {after_density_count}")
 
     final_phase_count = len(clean_df)
     logger.info(f"[{prefecture}] Phase 1 filtration completed | Removed {initial_row_count - final_phase_count} noise rows | Remaining rows: {final_phase_count}")
+
+    # 某份來源過濾後沒有任何列時提出警告，避免資料默默消失
+    for csv_path, source_df in zip(raw_csv_files, df_list):
+        if not source_df["file_name"].isin(clean_df["file_name"]).any():
+            logger.warning(f"[{prefecture}] No rows remained after Phase 1 filtration from source file: '{csv_path.name}'")
+
     if clean_df.empty:
         logger.error(f"[{prefecture}] Integrity failure: Zero records remained after Phase 1 keyword filtering")
         raise ValueError(f"Data survival check failed: All rows filtered out as noise for prefecture {prefecture}")
