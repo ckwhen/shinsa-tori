@@ -3,6 +3,7 @@
 # =====================================================================
 global:
   input_folder: &base_input "./shinsa_tori/downloads"
+  raw_folder: &base_raw "./shinsa_tori/downloads/raw"
   output_folder: &base_output "./shinsa_tori/outputs"
 
 # =====================================================================
@@ -14,7 +15,7 @@ chiba:
     download_folder: *base_input
 
   transform:
-    input_folder: *base_input
+    input_folder: *base_raw
     output_folder: *base_output
     date_extract_type: "combined_text"
     ignore_keywords:
@@ -46,7 +47,7 @@ fukuoka:
     download_folder: *base_input
 
   transform:
-    input_folder: *base_input
+    input_folder: *base_raw
     output_folder: *base_output
     date_extract_type: "split_columns"
     allow_keywords:
@@ -72,7 +73,7 @@ hokkaido:
     download_folder: *base_input
 
   transform:
-    input_folder: *base_input
+    input_folder: *base_raw
     output_folder: *base_output
     date_extract_type: "combined_text"
     allow_keywords:
