@@ -1,3 +1,4 @@
+import csv
 import os
 import psycopg2
 
@@ -9,6 +10,14 @@ from configs import config_helper
 # 環境變數載入防禦
 ENV_PATH = Path(__file__).resolve().parent / "env" / ".env"
 load_dotenv(dotenv_path=ENV_PATH)
+
+# Clean CSV 的必要欄位；網址欄位為後來新增，舊 CSV 可以沒有
+REQUIRED_COLUMNS = [
+    "name", "type", "location", "start_at", "candidate_type",
+    "delivery_method_type", "note", "federation_name", "ranks",
+    "file_name", "url_hash"
+]
+OPTIONAL_COLUMNS = ["source_url", "source_page_url"]
 
 def load_all_clean_data():
     """
@@ -76,7 +85,9 @@ def load_all_clean_data():
                     federation_name VARCHAR(100),
                     ranks TEXT,
                     file_name TEXT,
-                    url_hash TEXT
+                    url_hash TEXT,
+                    source_url TEXT,
+                    source_page_url TEXT
                 );
             """)
 
@@ -90,14 +101,19 @@ def load_all_clean_data():
                 # 建立中轉表
                 cur.execute("TRUNCATE TABLE staging_shinsas;")
 
+                # 依 CSV 標題決定讀取欄位，沒有網址欄位的舊 CSV 仍可載入，網址留空
+                with open(csv_path, 'r', encoding='utf-8-sig', newline='') as f:
+                    csv_columns = next(csv.reader(f), [])
+                missing_columns = [col for col in REQUIRED_COLUMNS if col not in csv_columns]
+                unknown_columns = [col for col in csv_columns if col not in REQUIRED_COLUMNS + OPTIONAL_COLUMNS]
+                if missing_columns or unknown_columns:
+                    raise ValueError(f"Unexpected columns in '{filename}' | Missing: {missing_columns} | Unknown: {unknown_columns}")
+
                 logger.debug(f"Streaming data packet via STDIN into staging table for: '{filename}'")
                 with open(csv_path, 'r', encoding='utf-8') as f:
-                    copy_sql = """
-                        COPY staging_shinsas(
-                            name, type, location, start_at, candidate_type, 
-                            delivery_method_type, note, federation_name, ranks,
-                            file_name, url_hash
-                        ) FROM STDIN WITH (FORMAT csv, HEADER true, NULL '');
+                    copy_sql = f"""
+                        COPY staging_shinsas({", ".join(csv_columns)})
+                        FROM STDIN WITH (FORMAT csv, HEADER true, NULL '');
                     """
                     cur.copy_expert(copy_sql, f)
 
@@ -114,7 +130,9 @@ def load_all_clean_data():
                         note TEXT,
                         federation_id UUID,
                         kyudojo_id UUID,
-                        ranks TEXT
+                        ranks TEXT,
+                        source_url TEXT,
+                        source_page_url TEXT
                     ) ON COMMIT DROP;
 
                     -- 所有檔案共用同一個 transaction，載入每個檔案前先清空前一個檔案的資料
@@ -123,13 +141,21 @@ def load_all_clean_data():
                     -- B. 將 CSV 原始資料與連盟 ID 塞進暫存表
                     INSERT INTO temp_shinsa_prepared (
                         name, type, location, delivery_method_type, start_at, note,
-                        federation_id, ranks
+                        federation_id, ranks, source_url, source_page_url
                     )
-                    SELECT DISTINCT
+                    -- 內容相同但來源不同的審查合併成一筆，整組網址取自同一列，優先選有 PDF 直連的
+                    SELECT DISTINCT ON (
                         s.name, s.type, s.location, s.delivery_method_type, s.start_at, s.note,
                         f.id, s.ranks
+                    )
+                        s.name, s.type, s.location, s.delivery_method_type, s.start_at, s.note,
+                        f.id, s.ranks, s.source_url, s.source_page_url
                     FROM staging_shinsas s
-                    LEFT JOIN federations f ON f.name = s.federation_name;
+                    LEFT JOIN federations f ON f.name = s.federation_name
+                    ORDER BY
+                        s.name, s.type, s.location, s.delivery_method_type, s.start_at, s.note,
+                        f.id, s.ranks,
+                        (s.source_url IS NULL), (s.source_page_url IS NULL), s.source_url, s.source_page_url;
 
                     -- C. 執行模糊比對更新 kyudojo_id
                     UPDATE temp_shinsa_prepared t
@@ -158,6 +184,15 @@ def load_all_clean_data():
 
                 if staged_rows > total_rows:
                     logger.info(f"Collapsed {staged_rows - total_rows} identical duplicate rows within file: '{filename}'")
+                    cur.execute(r"""
+                        SELECT name, location, start_at,
+                            STRING_AGG(DISTINCT CONCAT('[PDF: ', COALESCE(source_url, '-'), ' | Page: ', COALESCE(source_page_url, '-'), ']'), ' ')
+                        FROM staging_shinsas
+                        GROUP BY name, type, location, delivery_method_type, start_at, note, federation_name, ranks
+                        HAVING COUNT(*) > 1;
+                    """)
+                    for name, location, start_at, sources in cur.fetchall():
+                        logger.info(f"Merged sources for '{name} | {location} | {start_at}': {sources}")
 
                 # 同一檔案內同一筆審查的內容不一致時，無法判斷哪一列較新，停止並列出
                 cur.execute(r"""
@@ -197,9 +232,11 @@ def load_all_clean_data():
                 shinsa_upsert_sql = r"""
                     WITH upsert_action AS (
                         INSERT INTO shinsas (
-                            name, type, location, delivery_method_type, start_at, note, federation_id, kyudojo_id
+                            name, type, location, delivery_method_type, start_at, note, federation_id, kyudojo_id,
+                            source_url, source_page_url
                         )
-                        SELECT name, type, location, delivery_method_type, start_at, note, federation_id, kyudojo_id
+                        SELECT name, type, location, delivery_method_type, start_at, note, federation_id, kyudojo_id,
+                            source_url, source_page_url
                         FROM temp_shinsa_prepared
                         ON CONFLICT (name, location, start_at)
                         DO UPDATE SET
@@ -207,6 +244,13 @@ def load_all_clean_data():
                             note = COALESCE(EXCLUDED.note, shinsas.note),
                             federation_id = COALESCE(EXCLUDED.federation_id, shinsas.federation_id),
                             kyudojo_id = COALESCE(EXCLUDED.kyudojo_id, shinsas.kyudojo_id),
+                            -- 兩個網址來自同一份來源，成對更新；新值兩者皆空才保留舊的整組
+                            source_url = CASE
+                                WHEN EXCLUDED.source_url IS NULL AND EXCLUDED.source_page_url IS NULL
+                                THEN shinsas.source_url ELSE EXCLUDED.source_url END,
+                            source_page_url = CASE
+                                WHEN EXCLUDED.source_url IS NULL AND EXCLUDED.source_page_url IS NULL
+                                THEN shinsas.source_page_url ELSE EXCLUDED.source_page_url END,
                             updated_at = CURRENT_TIMESTAMP
                         RETURNING id, name, location, start_at
                     )

@@ -1,6 +1,8 @@
 import hashlib
+import json
 
 from loguru import logger
+from pathlib import Path
 from scrapy.pipelines.files import FilesPipeline
 from scrapy.exceptions import DropItem
 from scrapy.http import Request
@@ -11,6 +13,7 @@ from shinsa_tori.items import (
     KyudojoItem,
     DocumentItem
 )
+from w3lib.url import safe_url_string
 
 class ShinsaToriFilesPipeline(FilesPipeline):
     def get_media_requests(self, item, info):
@@ -35,6 +38,24 @@ class ShinsaToriFilesPipeline(FilesPipeline):
         custom_filename = f"{year}_{title}_{url_hash}.pdf"
         
         return f"full/{custom_filename}"
+
+    def item_completed(self, results, item, info):
+        # 在 PDF 旁寫入同名 .json 保留官方網址；檔名只有 url_hash，無法反推原網址
+        for ok, file_info in results:
+            if not ok:
+                continue
+
+            pdf_path = Path(self.store.basedir) / file_info['path']
+            source_info = {
+                'source_url': file_info['url'],
+                'source_page_url': item.get('source_page_url') or '',
+            }
+            pdf_path.with_suffix('.json').write_text(
+                json.dumps(source_info, ensure_ascii=False, indent=2),
+                encoding='utf-8'
+            )
+
+        return super().item_completed(results, item, info)
 
 class ShinsaToriPipeline:
     def __init__(self, crawler=None):
@@ -75,7 +96,9 @@ class ShinsaToriPipeline:
                         start_at,
                         note,
                         federation_id,
-                        kyudojo_id
+                        kyudojo_id,
+                        source_url,
+                        source_page_url
                     )
                     VALUES (
                         %s, %s, %s, %s, %s, %s,
@@ -89,13 +112,21 @@ class ShinsaToriPipeline:
                               AND similarity(k.name, tmp.loc) >= 0.6
                             ORDER BY similarity(k.name, tmp.loc) DESC
                             LIMIT 1
-                        )
+                        ),
+                        %s, %s
                     )
                     ON CONFLICT (name, location, start_at)
                     DO UPDATE SET
                         note = EXCLUDED.note,
                         federation_id = EXCLUDED.federation_id,
                         kyudojo_id = EXCLUDED.kyudojo_id,
+                        -- 兩個網址來自同一份來源，成對更新；新值兩者皆空才保留舊的整組
+                        source_url = CASE
+                            WHEN EXCLUDED.source_url IS NULL AND EXCLUDED.source_page_url IS NULL
+                            THEN shinsas.source_url ELSE EXCLUDED.source_url END,
+                        source_page_url = CASE
+                            WHEN EXCLUDED.source_url IS NULL AND EXCLUDED.source_page_url IS NULL
+                            THEN shinsas.source_page_url ELSE EXCLUDED.source_page_url END,
                         updated_at = CURRENT_TIMESTAMP
                     RETURNING id;
                 """
@@ -108,7 +139,10 @@ class ShinsaToriPipeline:
                     item.get('note'),
                     item['federation_name'],
                     item.get('location'),
-                    item['federation_name']
+                    item['federation_name'],
+                    # 統一成編碼後的網址，與 PDF 下載流程的格式一致；已編碼的不會重複編碼
+                    safe_url_string(item.get('source_url') or '') or None,
+                    safe_url_string(item.get('source_page_url') or '') or None
                 ))
 
                 actual_shinsa_id = cur.fetchone()[0]

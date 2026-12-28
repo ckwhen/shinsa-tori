@@ -341,7 +341,7 @@ def transform_raw_data(prefecture):
     final_headers = [
         "name", "type", "location", "start_at", "candidate_type", 
         "delivery_method_type", "note", "federation_name", "ranks",
-        "file_name", "url_hash"
+        "file_name", "url_hash", "source_url", "source_page_url"
     ]
 
     if clean_df.columns.duplicated().any():

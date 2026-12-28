@@ -55,7 +55,8 @@ class FukuokaSpider(scrapy.Spider):
             yield DocumentItem(
                 file_urls=[absolute_url],
                 title="fukuoka",
-                year=current_ce_year
+                year=current_ce_year,
+                source_page_url=response.url
             )
 
         logger.info(f"[{self.name}] Loop terminated.")

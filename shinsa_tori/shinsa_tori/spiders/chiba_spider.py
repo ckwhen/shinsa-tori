@@ -33,5 +33,6 @@ class ChibaSpider(scrapy.Spider):
         yield DocumentItem(
             file_urls=[absolute_url],
             title='chiba',
-            year=curr_year
+            year=curr_year,
+            source_page_url=response.url
         )

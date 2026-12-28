@@ -39,7 +39,8 @@ class KochiSpider(scrapy.Spider):
         yield scrapy.Request(
             url = pdf_absolute_url,
             callback = self.parse_pdf,
-            dont_filter = True
+            dont_filter = True,
+            meta = {'source_url': pdf_absolute_url, 'source_page_url': response.url}
         )
 
     def parse_pdf(self, response):
@@ -157,4 +158,8 @@ class KochiSpider(scrapy.Spider):
             shinsa_dicts.append(shinsa_dict)
 
         for shinsa in shinsa_dicts:
-            yield ShinsaItem(**shinsa)
+            yield ShinsaItem(
+                **shinsa,
+                source_url=response.meta['source_url'],
+                source_page_url=response.meta['source_page_url']
+            )

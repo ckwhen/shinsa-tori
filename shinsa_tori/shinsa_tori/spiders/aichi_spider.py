@@ -34,7 +34,8 @@ class AichiSpider(scrapy.Spider):
             yield scrapy.Request(
                 url = pdf_absolute_url,
                 callback = self.parse_pdf,
-                dont_filter = True
+                dont_filter = True,
+                meta = {'source_url': pdf_absolute_url, 'source_page_url': response.url}
             )
 
     def parse_pdf(self, response):
@@ -81,7 +82,11 @@ class AichiSpider(scrapy.Spider):
             shinsa_dicts = self.convert_df_to_items(flattened_df)
 
             for shinsa in shinsa_dicts:
-                yield ShinsaItem(**shinsa)
+                yield ShinsaItem(
+                    **shinsa,
+                    source_url=response.meta['source_url'],
+                    source_page_url=response.meta['source_page_url']
+                )
 
         else:
             print('沒有找到任何表格')
