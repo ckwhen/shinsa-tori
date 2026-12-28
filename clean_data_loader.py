@@ -33,7 +33,8 @@ def load_all_clean_data():
         raise FileNotFoundError(f"Clean CSV directory missing: {input_dir}")
 
     # 取得「所有縣市、所有年份」的 CSV (*_shinsas.csv)
-    clean_csv_files = list(input_dir.glob("*_shinsas.csv"))
+    # 依檔名（年份開頭）排序，讓較新年份的檔案固定後載入並覆蓋舊資料
+    clean_csv_files = sorted(input_dir.glob("*_shinsas.csv"))
 
     if not clean_csv_files:
         logger.error(f"Data missing: No matching *_shinsas.csv files found in '{input_dir}'")
@@ -116,12 +117,15 @@ def load_all_clean_data():
                         ranks TEXT
                     ) ON COMMIT DROP;
 
+                    -- 所有檔案共用同一個 transaction，載入每個檔案前先清空前一個檔案的資料
+                    TRUNCATE TABLE temp_shinsa_prepared;
+
                     -- B. 將 CSV 原始資料與連盟 ID 塞進暫存表
                     INSERT INTO temp_shinsa_prepared (
                         name, type, location, delivery_method_type, start_at, note,
                         federation_id, ranks
                     )
-                    SELECT 
+                    SELECT DISTINCT
                         s.name, s.type, s.location, s.delivery_method_type, s.start_at, s.note,
                         f.id, s.ranks
                     FROM staging_shinsas s
@@ -145,11 +149,29 @@ def load_all_clean_data():
                 quality_check_sql = r"""
                     SELECT
                         COUNT(*) AS total_rows,
-                        COUNT(*) FILTER (WHERE kyudojo_id IS NULL) AS match_failed_rows
+                        COUNT(*) FILTER (WHERE kyudojo_id IS NULL) AS match_failed_rows,
+                        (SELECT COUNT(*) FROM staging_shinsas) AS staged_rows
                     FROM temp_shinsa_prepared;
                 """
                 cur.execute(quality_check_sql)
-                total_rows, match_failed_rows = cur.fetchone()
+                total_rows, match_failed_rows, staged_rows = cur.fetchone()
+
+                if staged_rows > total_rows:
+                    logger.info(f"Collapsed {staged_rows - total_rows} identical duplicate rows within file: '{filename}'")
+
+                # 同一檔案內同一筆審查的內容不一致時，無法判斷哪一列較新，停止並列出
+                cur.execute(r"""
+                    SELECT name, location, start_at
+                    FROM temp_shinsa_prepared
+                    WHERE start_at IS NOT NULL
+                    GROUP BY name, location, start_at
+                    HAVING COUNT(*) > 1
+                    ORDER BY start_at, name, location;
+                """)
+                conflicts = cur.fetchall()
+                if conflicts:
+                    conflict_list = "; ".join(f"{name} | {location} | {start_at}" for name, location, start_at in conflicts)
+                    raise ValueError(f"Conflicting rows for the same shinsa within file '{filename}': {conflict_list}")
 
                 if match_failed_rows > 0:
                     logger.warning(
@@ -167,6 +189,8 @@ def load_all_clean_data():
                     CREATE TEMP TABLE IF NOT EXISTS temp_upserted_results (
                         id UUID, name VARCHAR(255), location VARCHAR(255), start_at TIMESTAMP
                     ) ON COMMIT DROP;
+
+                    TRUNCATE TABLE temp_upserted_results;
                 """)
 
                 # 執行主表 shinsas 的 UPSERT 寫入
@@ -179,9 +203,10 @@ def load_all_clean_data():
                         FROM temp_shinsa_prepared
                         ON CONFLICT (name, location, start_at)
                         DO UPDATE SET
-                            note = EXCLUDED.note,
-                            federation_id = EXCLUDED.federation_id,
-                            kyudojo_id = EXCLUDED.kyudojo_id,
+                            -- 新值空白代表未知，不是刪除，因此保留舊值
+                            note = COALESCE(EXCLUDED.note, shinsas.note),
+                            federation_id = COALESCE(EXCLUDED.federation_id, shinsas.federation_id),
+                            kyudojo_id = COALESCE(EXCLUDED.kyudojo_id, shinsas.kyudojo_id),
                             updated_at = CURRENT_TIMESTAMP
                         RETURNING id, name, location, start_at
                     )
@@ -198,6 +223,8 @@ def load_all_clean_data():
                     CREATE TEMP TABLE IF NOT EXISTS temp_ranks_to_insert (
                         shinsa_id UUID, rank_id UUID
                     ) ON COMMIT DROP;
+
+                    TRUNCATE TABLE temp_ranks_to_insert;
                 """)
 
                 # 橫向正則拆分字串並與正式段位表進行 JOIN 關聯
