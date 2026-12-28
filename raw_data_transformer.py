@@ -12,6 +12,7 @@ from shared.ranks_helper import (
     parse_peer_to_peer,
     parse_range,
     parse_hybrid,
+    merge_kyu_into_entry,
     format_parsed_ranks
 )
 from shared.string_helper import clean_empty_and_type
@@ -24,21 +25,29 @@ DATE_EXTRACT_REGEX_MAP = {
     "split_columns": r"\s*(?P<digit>\d{1,2})\s*",
 }
 
-def parse_ranks_semantic(ranks_str: str, parse_type: str) -> str:
+def parse_ranks_semantic(ranks_str: str, parse_type: str, source_label: str = "") -> str:
     rank_list = []
+    unmatched = []
 
     if parse_type == "peer_to_peer":
-        rank_list = parse_peer_to_peer(ranks_str)
+        rank_list = parse_peer_to_peer(ranks_str, unmatched)
     elif parse_type == "range":
-        rank_list = parse_range(ranks_str)
+        rank_list = parse_range(ranks_str, unmatched)
     elif parse_type == "hybrid":
-        rank_list = parse_hybrid(ranks_str)
+        rank_list = parse_hybrid(ranks_str, unmatched)
 
-    parsed_ranks_str = format_parsed_ranks(rank_list, RANK_NAMES)
+    entries, is_inferred = merge_kyu_into_entry(rank_list)
+    parsed_ranks_str = format_parsed_ranks(entries, RANK_NAMES)
 
     if not parsed_ranks_str:
-        logger.debug(f"Rank semantic parsing returned empty result | Input: '{ranks_str}' | Type: '{parse_type}'")
+        logger.warning(f"No entry rank found | {source_label} | Input: '{ranks_str}' | Unrecognized: {unmatched}")
         return ""
+
+    if unmatched:
+        logger.warning(f"Unrecognized rank text: {unmatched} | {source_label} | Input: '{ranks_str}'")
+
+    if is_inferred:
+        logger.warning(f"Entry inferred from kyu only, not stated in source | {source_label} | Input: '{ranks_str}'")
 
     logger.info(f"Rank parsed | '{ranks_str}' -> '{parsed_ranks_str}'")
 
@@ -299,13 +308,15 @@ def transform_raw_data(prefecture):
         logger.warning(f"[{prefecture}] Rank extraction bypassed: Source column '{rank_source_column}' not found in DataFrame")
     else:
         ranks_str_extractor = partial(extract_ranks_by_regexs, regexs=ranks_text_regexs)
-        ranks_parser = partial(parse_ranks_semantic, parse_type=ranks_parse_type)
-        clean_df["ranks"]  = (
-            clean_df[rank_source_column]
-                .pipe(lambda s: s.apply(clean_empty_and_type))
-                .pipe(lambda s: s.apply(ranks_str_extractor))
-                .pipe(lambda s: s.apply(ranks_parser))
-        )
+        raw_ranks = clean_df[rank_source_column].apply(clean_empty_and_type)
+        clean_df["ranks"] = [
+            parse_ranks_semantic(
+                ranks_str_extractor(raw_text),
+                ranks_parse_type,
+                f"[{prefecture}] {name} | {start_at} | Source text: '{raw_text}'"
+            )
+            for raw_text, name, start_at in zip(raw_ranks, clean_df["name"], clean_df["start_at"])
+        ]
         logger.debug(f"[{prefecture}] Rank semantic parsing completed using regex pattern matching")
 
     # 依據 note_columns_map 產生 note 欄位資料
