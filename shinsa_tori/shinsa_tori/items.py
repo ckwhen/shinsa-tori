@@ -22,6 +22,8 @@ class ShinsaItem(scrapy.Item):
     source_page_url = scrapy.Field()
 
     ranks = scrapy.Field()
+    # 原始段位文字，只供警告使用，不寫入資料庫
+    ranks_text = scrapy.Field()
 
 class KyudojoItem(scrapy.Item):
     name = scrapy.Field()

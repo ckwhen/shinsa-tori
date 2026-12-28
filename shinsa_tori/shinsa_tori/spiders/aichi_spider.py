@@ -12,6 +12,7 @@ from shinsa_tori.utils import (
     ShinsaEntity,
     DeliveryMethodParser,
     RankParser,
+    RANK_VALUE,
     normalize_df
 )
 
@@ -138,7 +139,8 @@ class AichiSpider(scrapy.Spider):
                 )
 
                 rankParser = RankParser()
-                rank_dicts.extend(rankParser.parse_row(row))
+                rank_dicts.extend(rankParser.parse_row(row, f"{shinsa.name} | {shinsa.start_at}"))
+                ticked_columns = [str(col) for col, value in row.items() if str(value).strip() == RANK_VALUE]
 
                 shinsa_dict = {
                     'name': shinsa.name,
@@ -149,7 +151,8 @@ class AichiSpider(scrapy.Spider):
                     'note': shinsa.note,
                     'federation_name': FEDERATION_NAME,
 
-                    'ranks': rank_dicts
+                    'ranks': rank_dicts,
+                    'ranks_text': ' | '.join(ticked_columns)
                 }
 
                 shinsa_dicts.append(shinsa_dict)

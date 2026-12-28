@@ -99,7 +99,8 @@ class KagoshimaSpider(scrapy.Spider):
                 delivery_method_parser = DeliveryMethodParser
             )
 
-            rank_dicts.extend(rankParser.parse_rank_text(str(row.get('ranks_range', '')).strip()))
+            ranks_text = str(row.get('ranks_range', '')).strip()
+            rank_dicts.extend(rankParser.parse_rank_text(ranks_text, f"{shinsa.name} | {shinsa.start_at}"))
 
             shinsa_dict = {
                 'name': shinsa.name,
@@ -110,7 +111,8 @@ class KagoshimaSpider(scrapy.Spider):
                 'note': shinsa.note,
                 'federation_name': FEDERATION_NAME,
 
-                'ranks': rank_dicts
+                'ranks': rank_dicts,
+                'ranks_text': ranks_text
             }
 
             shinsa_dicts.append(shinsa_dict)

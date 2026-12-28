@@ -4,10 +4,10 @@ import re
 from datetime import datetime
 from shinsa_tori.items import ShinsaItem
 from shinsa_tori.utils import (
-    RANK_NAMES,
     ShinsaData,
     ShinsaEntity,
     DeliveryMethodParser,
+    RankParser,
     ShinsaYearParser
 )
 
@@ -51,7 +51,6 @@ class TokyoDistrictThreeSpiderSpider(scrapy.Spider):
 
             for date, rank in zip(date_list, rank_list):
                 date_obj = datetime.strptime(date, '%Y/%m/%d')
-                accepted_ranks = self.parse_target_ranks(rank)
 
                 shinsa_data = ShinsaData(
                     name = name,
@@ -74,41 +73,10 @@ class TokyoDistrictThreeSpiderSpider(scrapy.Spider):
                     'note': shinsa.note,
                     'federation_name': FEDERATION_NAME,
 
-                    'ranks': accepted_ranks
+                    'ranks': RankParser().parse_rank_text(rank, f"{shinsa.name} | {shinsa.start_at}"),
+                    'ranks_text': rank
                 }
                 shinsa_dicts.append(shinsa_dict)
 
         for shinsa in shinsa_dicts:
             yield ShinsaItem(**shinsa, source_page_url=response.url)
-
-    def parse_target_ranks(self, target_text):
-        accepted_ranks = []
-
-        if '〜' in target_text:
-            parts = target_text.split('〜')
-            if len(parts) == 2:
-                start_rank = parts[0].strip()
-                end_rank = parts[1].strip()
-
-                is_eligible = False
-                for rank in RANK_NAMES:
-                    if rank == start_rank or start_rank in rank:
-                        is_eligible = True
-                    if is_eligible:
-                        accepted_ranks.append(rank)
-                    if rank == end_rank:
-                        break
-
-        elif '・' in target_text:
-            parts = target_text.split('・')
-            for part in parts:
-                clean_part = part.strip()
-                if clean_part in RANK_NAMES:
-                    accepted_ranks.append(clean_part)
-
-        else:
-            clean_text = target_text.strip()
-            if clean_text in RANK_NAMES:
-                accepted_ranks.append(clean_text)
-
-        return accepted_ranks
