@@ -6,6 +6,7 @@ from loguru import logger
 from pathlib import Path
 from dotenv import load_dotenv
 from configs import config_helper
+from shared.constants import DISABLED_RANK_CODES
 
 # 環境變數載入防禦
 ENV_PATH = Path(__file__).resolve().parent / "env" / ".env"
@@ -284,20 +285,44 @@ def load_all_clean_data():
                     -- A. 先在最外層用 LATERAL 把字串炸開成多行
                     CROSS JOIN LATERAL regexp_split_to_table(t.ranks, '\s*[|]+\s*') AS split_rank_raw
 
-                    -- B. 透過 JOIN 正式段位表（ranks）完成對齊防禦
-                    JOIN ranks r ON r.name = split_rank_raw
+                    -- B. 透過 JOIN 正式段位表（ranks）完成對齊防禦，停用的段位不建立關聯
+                    JOIN ranks r ON r.name = split_rank_raw AND r.code != ALL(%s)
 
                     -- C. 透過 WHERE 條件過濾掉任何空字串或純空格引起的噪聲
                     WHERE split_rank_raw IS NOT NULL
                       AND TRIM(split_rank_raw) != '';
                 """
-                cur.execute(rank_split_sql)
+                cur.execute(rank_split_sql, (DISABLED_RANK_CODES,))
+
+                # 列出段位空白或對不到主檔的審查；兩者都加入保護名單，只補上對得到的段位，不清除舊段位
+                cur.execute(r"""
+                    SELECT u.id::text, u.name, u.start_at, t.ranks, (
+                        SELECT STRING_AGG(label, ', ')
+                        FROM regexp_split_to_table(t.ranks, '\s*[|]+\s*') AS label
+                        WHERE TRIM(label) != ''
+                          AND NOT EXISTS (SELECT 1 FROM ranks r WHERE r.name = label AND r.code != ALL(%s))
+                    ) AS unmatched
+                    FROM temp_upserted_results u
+                    JOIN temp_shinsa_prepared t
+                      ON u.name = t.name AND u.location = t.location AND u.start_at = t.start_at
+                    ORDER BY u.start_at, u.name;
+                """, (DISABLED_RANK_CODES,))
+                protected_ids = []
+                for shinsa_id, name, start_at, ranks_text, unmatched in cur.fetchall():
+                    is_blank = not (ranks_text or "").strip(" |")
+                    if not is_blank and not unmatched:
+                        continue
+
+                    protected_ids.append(shinsa_id)
+                    reason = "No entry rank" if is_blank else f"Unmatched ranks: {unmatched}"
+                    logger.warning(f"{reason} | Existing ranks kept | File: '{filename}' | {name} | {start_at} | Ranks text: '{ranks_text or ''}'")
 
                 # 清除這批審查歷史上綁定的舊段位關係
                 cur.execute(r"""
                     DELETE FROM ranks_shinsas
-                    WHERE shinsa_id IN (SELECT shinsa_id FROM temp_ranks_to_insert);
-                """)
+                    WHERE shinsa_id IN (SELECT shinsa_id FROM temp_ranks_to_insert)
+                      AND shinsa_id != ALL(%s::uuid[]);
+                """, (protected_ids,))
 
                 # 將全新的多對多關係實體寫入
                 cur.execute(r"""
