@@ -10,16 +10,18 @@ from enum import Enum
 from typing import TypedDict
 from urllib.parse import unquote
 
+from loguru import logger
+from shared.constants import KYU_LABELS, RANK_NAMES
+from shared.ranks_helper import merge_kyu_into_entry, parse_free_text
+
 CURRENT_YEAR = str(datetime.now().year)
 START_AT_PGSQL_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 MONTH_DAY_PATTERN = r'(?P<month>\d+)\s*月\s*(?P<day>\d+)\s*日'
 MONTH_DAY_SLASH_PATTERN = r'(?P<month>\d{1,2})\s*[／/]\s*(?P<day>\d{1,2})'
 
-RANK_RULE = r'(無指定|初段|弐段|参段|四段|五段)'
 MAX_LOCAL_RANK = '四段'
 RANK_VALUE = '〇'
-RANK_NAMES = ["無指定", "級", "初段", "弐段", "参段", "四段", "五段"]
 
 
 def convert_full_to_half(input: str):
@@ -168,53 +170,19 @@ class RankParser:
     def __init__(self):
         self.target_value = RANK_VALUE
 
-    def _parse_relative_ranks(self, text: str) -> list:
-        # 找出文字中包含的基準段位 (Base Rank)
-        base_rank = None
-        for rank in RANK_NAMES:
-            if rank in text:
-                base_rank = rank
-        
-        if not base_rank:
-            return []
-            
-        base_idx = RANK_NAMES.index(base_rank)
-        
-        if "以下" in text:
-            return RANK_NAMES[:base_idx + 1]
-            
-        if "以上" in text:
-            return RANK_NAMES[base_idx:]
-            
-        return []
+    def _resolve_entries(self, ranks: list, source_text: str, source_label: str) -> list:
+        # 級併入無指定；原文只寫級時，入口是推論而來，需警告
+        entries, is_inferred = merge_kyu_into_entry(ranks)
+        if is_inferred:
+            logger.warning(f"Entry inferred from kyu only, not stated in source | {source_label} | Source text: '{source_text}'")
 
-    def _parse_range_ranks(self, text: str) -> list:
-        accepted_ranks = []
+        return entries
 
-        range_symbol = '~'
-        match_range = re.sub(r'[~～〜]', range_symbol, text)
-        if range_symbol in match_range:
-            start_part, end_part = match_range.split(range_symbol, 1)
-
-            is_eligible = False
-            for rank in RANK_NAMES:
-                if start_part in rank:
-                    is_eligible = True
-                if is_eligible:
-                    accepted_ranks.append(rank)
-                if rank == end_part:
-                    break
-
-            return accepted_ranks
-
-        accepted_ranks = re.findall(RANK_RULE, text)
-
-        return list(dict.fromkeys(accepted_ranks))
-
-    def parse_row(self, row: dict) -> list:
+    def parse_row(self, row: dict, source_label: str = "") -> list:
         accepted_names = []
-        
-        for name in RANK_NAMES:
+
+        # 級欄位只用來判斷是否併入無指定
+        for name in (*RANK_NAMES, KYU_LABELS[0]):
             col = next((k for k in row.keys() if str(k) in name), None)
 
             if col:
@@ -223,22 +191,15 @@ class RankParser:
                 if cell_value == self.target_value:
                     accepted_names.append(name)
 
-        return accepted_names
+        return self._resolve_entries(accepted_names, ' | '.join(accepted_names), source_label)
 
-    def parse_rank_text(self, text: str) -> list:
-        if not text:
-            return []
+    def parse_rank_text(self, text: str, source_label: str = "") -> list:
+        unmatched = []
+        ranks = parse_free_text(text or '', unmatched)
+        if unmatched:
+            logger.warning(f"Unrecognized rank text: {unmatched} | {source_label} | Source text: '{text}'")
 
-        # 優先處理特殊複合詞："無指定級位"
-        if "無指定" in text and "級" in text:
-            return ["無指定", "級"]
-
-        # 處理相對範圍段位（以下 / 以上）
-        if "以下" in text or "以上" in text:
-            return self._parse_relative_ranks(text)
-
-        # 處理範圍段位; 初段～四段
-        return self._parse_range_ranks(text)
+        return self._resolve_entries(ranks, text, source_label)
 
 class PDFLoader:
     def extract_document(self, pdf_file: io.BytesIO) -> list[list]:

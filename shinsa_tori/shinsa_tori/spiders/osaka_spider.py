@@ -1,15 +1,14 @@
 import io
 import os
-import re
 import scrapy
 import pandas as pd
 
 from shinsa_tori.items import ShinsaItem
 from shinsa_tori.utils import (
-    RANK_NAMES,
     ShinsaData,
     ShinsaEntity,
     DeliveryMethodParser,
+    RankParser,
     ShinsaYearParser,
     convert_full_to_half,
 )
@@ -81,28 +80,13 @@ class OsakaSpider(scrapy.Spider):
             df['location'] = df['location'].astype(str).str.strip()
             df['location'] = df['location'].map(lambda x: LOCATION_MAP.get(x, x))
 
-        range_pattern = r'([初弐参四五]+段)\s*[~～〜]\s*([初弐参四五]+段)'
+        rank_parser = RankParser()
 
         for row in df.to_dict(orient='records'):
             raw_name = str(row.get('name', '')).strip()
 
             clean_name = raw_name.replace('\n', ' ').replace('\r', ' ')
             clean_name = " ".join(raw_name.split())
-            match = re.search(range_pattern, clean_name)
-
-            if match:
-                start_rank = match.group(1)
-                end_rank = match.group(2)
-
-                if start_rank in RANK_NAMES and end_rank in RANK_NAMES:
-                    start_idx = RANK_NAMES.index(start_rank)
-                    end_idx = RANK_NAMES.index(end_rank)
-                    parsed_ranks = RANK_NAMES[start_idx : end_idx + 1]
-            else:
-                parsed_ranks = [rank for rank in RANK_NAMES if rank in clean_name]
-
-            if not parsed_ranks:
-                parsed_ranks = ["無指定"]
 
             shinsa_data = ShinsaData(
                 name = clean_name,
@@ -125,5 +109,7 @@ class OsakaSpider(scrapy.Spider):
                 delivery_method_type = shinsa.delivery_method_type,
                 federation_name = FEDERATION_NAME,
 
-                ranks = parsed_ranks
+                # 段位寫在審查名稱裡
+                ranks = rank_parser.parse_rank_text(clean_name, f"{shinsa.name} | {shinsa.start_at}"),
+                ranks_text = clean_name
             )

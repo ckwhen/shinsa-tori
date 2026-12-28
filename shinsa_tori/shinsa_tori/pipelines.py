@@ -6,6 +6,7 @@ from pathlib import Path
 from scrapy.pipelines.files import FilesPipeline
 from scrapy.exceptions import DropItem
 from scrapy.http import Request
+from shared.constants import DISABLED_RANK_CODES
 from shinsa_tori.database.connect import get_db_pool
 from shinsa_tori.items import (
     ShinsaItem,
@@ -147,18 +148,7 @@ class ShinsaToriPipeline:
 
                 actual_shinsa_id = cur.fetchone()[0]
 
-                cur.execute("DELETE FROM ranks_shinsas WHERE shinsa_id = %s;", (actual_shinsa_id,))
-                if item.get('ranks'):
-                    insert_rank_shinsa_sql = """
-                        INSERT INTO ranks_shinsas (shinsa_id, rank_id)
-                        SELECT %s, id FROM ranks WHERE name = %s;
-                    """
-
-                    rank_shinsa_batch = [
-                        (actual_shinsa_id, rank_name)
-                        for rank_name in item['ranks']
-                    ]
-                    cur.executemany(insert_rank_shinsa_sql, rank_shinsa_batch)
+                self._sync_ranks(cur, actual_shinsa_id, item)
 
             conn.commit()
             spider.logger.info(f"✨ [純 SQL 同步成功] {item['name']} ({item['start_at']})")
@@ -172,6 +162,30 @@ class ShinsaToriPipeline:
             self.db_pool.putconn(conn)
 
         return item
+
+    def _sync_ranks(self, cur, shinsa_id, item):
+        """段位空白或對不到主檔時警告，只補上對得到的段位，不清除舊段位；全部對得到才整組替換"""
+        ranks = item.get('ranks') or []
+        cur.execute(
+            "SELECT name, id FROM ranks WHERE name = ANY(%s) AND code != ALL(%s);",
+            (ranks, DISABLED_RANK_CODES)
+        )
+        rank_ids = dict(cur.fetchall())
+        unmatched = [rank for rank in ranks if rank not in rank_ids]
+
+        if not ranks or unmatched:
+            reason = f"Unmatched ranks: {unmatched}" if unmatched else "No entry rank"
+            logger.warning(
+                f"{reason} | Existing ranks kept | {item['name']} | {item['start_at']} | "
+                f"Source text: '{item.get('ranks_text') or ''}'"
+            )
+        else:
+            cur.execute("DELETE FROM ranks_shinsas WHERE shinsa_id = %s;", (shinsa_id,))
+
+        cur.executemany(
+            "INSERT INTO ranks_shinsas (shinsa_id, rank_id) VALUES (%s, %s) ON CONFLICT DO NOTHING;",
+            [(shinsa_id, rank_id) for rank_id in rank_ids.values()]
+        )
 
     def close_spider(self):
         pass

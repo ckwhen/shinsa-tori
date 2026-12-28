@@ -152,7 +152,9 @@ class KochiSpider(scrapy.Spider):
                 'delivery_method_type': shinsa.delivery_method_type,
                 'federation_name': FEDERATION_NAME,
 
-                'ranks': rank_dicts
+                'ranks': rank_dicts,
+                # 段位寫在審查名稱裡；沒有「まで」時 ranks 為空，由 pipeline 警告
+                'ranks_text': shinsa_name
             }
 
             shinsa_dicts.append(shinsa_dict)

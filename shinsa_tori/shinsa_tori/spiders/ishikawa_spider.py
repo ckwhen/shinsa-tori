@@ -10,10 +10,10 @@ from shinsa_tori.items import ShinsaItem
 from shinsa_tori.utils import (
     MONTH_DAY_PATTERN,
     MONTH_DAY_SLASH_PATTERN,
-    RANK_NAMES,
     ShinsaData,
     ShinsaEntity,
     DeliveryMethodParser,
+    RankParser,
     ShinsaYearParser,
     convert_full_to_half,
     strip_whitespace,
@@ -24,7 +24,6 @@ FEDERATION_NAME = '石川県弓道連盟'
 START_URL = "http://kyudo-ishikawa.com"
 SOURCE_URL = f'{START_URL}/r08/d_sinsa/sinsa.html'
 
-RANK_RANGE_PATTERN = r'([初弐参四五]+段)\s*[~～〜]\s*([初弐参四五]+段)'
 LOCATION_MAP = {
     '県武': '石川県立武道館弓道場',
     '小松': '小松市武道館弓道場',
@@ -232,33 +231,6 @@ class IshikawaSpider(scrapy.Spider):
     def build_item(self, row_data):
         ranks_text = row_data["ranks_text"]
 
-        parsed_ranks = []
-
-        if "と" in ranks_text:
-            actual_target_text = ranks_text.split("と")[-1]
-        else:
-            actual_target_text = ranks_text
-
-        if "無指定" in actual_target_text:
-            parsed_ranks.append("無指定")
-
-        mock_text = actual_target_text.replace("無指定", "初段")
-
-        range_match = re.search(RANK_RANGE_PATTERN, mock_text)
-        
-        if range_match:
-            start_rank = range_match.group(1)
-            end_rank = range_match.group(2)
-            if start_rank in RANK_NAMES and end_rank in RANK_NAMES:
-                start_idx = RANK_NAMES.index(start_rank)
-                end_idx = RANK_NAMES.index(end_rank)
-                parsed_ranks.extend(RANK_NAMES[start_idx : end_idx + 1])
-
-        for rank in RANK_NAMES:
-            if rank in actual_target_text and rank not in parsed_ranks:
-                parsed_ranks.append(rank)
-        parsed_ranks = sorted(parsed_ranks, key=lambda x: RANK_NAMES.index(x) if x in RANK_NAMES else -1)
-
         shinsa_data = ShinsaData(
             name = row_data["name"],
             location = row_data["location"],
@@ -279,7 +251,8 @@ class IshikawaSpider(scrapy.Spider):
             start_at = shinsa.start_at,
             delivery_method_type = shinsa.delivery_method_type,
             federation_name = FEDERATION_NAME,
-            ranks = parsed_ranks,
+            ranks = RankParser().parse_rank_text(ranks_text, f"{shinsa.name} | {shinsa.start_at}"),
+            ranks_text = ranks_text,
             source_url = row_data["source_url"],
             source_page_url = row_data["source_page_url"]
         )
