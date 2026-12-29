@@ -18,7 +18,7 @@ REQUIRED_COLUMNS = [
     "delivery_method_type", "note", "federation_name", "ranks",
     "file_name", "url_hash"
 ]
-OPTIONAL_COLUMNS = ["source_url", "source_page_url"]
+OPTIONAL_COLUMNS = ["source_url", "source_page_url", "info_stage"]
 
 def load_all_clean_data():
     """
@@ -88,7 +88,8 @@ def load_all_clean_data():
                     file_name TEXT,
                     url_hash TEXT,
                     source_url TEXT,
-                    source_page_url TEXT
+                    source_page_url TEXT,
+                    info_stage INT
                 );
             """)
 
@@ -133,7 +134,8 @@ def load_all_clean_data():
                         kyudojo_id UUID,
                         ranks TEXT,
                         source_url TEXT,
-                        source_page_url TEXT
+                        source_page_url TEXT,
+                        info_stage INT
                     ) ON COMMIT DROP;
 
                     -- 所有檔案共用同一個 transaction，載入每個檔案前先清空前一個檔案的資料
@@ -142,20 +144,21 @@ def load_all_clean_data():
                     -- B. 將 CSV 原始資料與連盟 ID 塞進暫存表
                     INSERT INTO temp_shinsa_prepared (
                         name, type, location, delivery_method_type, start_at, note,
-                        federation_id, ranks, source_url, source_page_url
+                        federation_id, ranks, source_url, source_page_url, info_stage
                     )
-                    -- 內容相同但來源不同的審查合併成一筆，整組網址取自同一列，優先選有 PDF 直連的
+                    -- 內容相同但來源不同的審查合併成一筆，整組網址取自同一列，優先選資訊階段較高的，再選有 PDF 直連的
                     SELECT DISTINCT ON (
                         s.name, s.type, s.location, s.delivery_method_type, s.start_at, s.note,
                         f.id, s.ranks
                     )
                         s.name, s.type, s.location, s.delivery_method_type, s.start_at, s.note,
-                        f.id, s.ranks, s.source_url, s.source_page_url
+                        f.id, s.ranks, s.source_url, s.source_page_url, COALESCE(s.info_stage, 0)
                     FROM staging_shinsas s
                     LEFT JOIN federations f ON f.name = s.federation_name
                     ORDER BY
                         s.name, s.type, s.location, s.delivery_method_type, s.start_at, s.note,
                         f.id, s.ranks,
+                        COALESCE(s.info_stage, 0) DESC,
                         (s.source_url IS NULL), (s.source_page_url IS NULL), s.source_url, s.source_page_url;
 
                     -- C. 執行模糊比對更新 kyudojo_id
@@ -234,10 +237,10 @@ def load_all_clean_data():
                     WITH upsert_action AS (
                         INSERT INTO shinsas (
                             name, type, location, delivery_method_type, start_at, note, federation_id, kyudojo_id,
-                            source_url, source_page_url
+                            source_url, source_page_url, info_stage
                         )
                         SELECT name, type, location, delivery_method_type, start_at, note, federation_id, kyudojo_id,
-                            source_url, source_page_url
+                            source_url, source_page_url, info_stage
                         FROM temp_shinsa_prepared
                         ON CONFLICT (name, location, start_at)
                         DO UPDATE SET
@@ -252,6 +255,8 @@ def load_all_clean_data():
                             source_page_url = CASE
                                 WHEN EXCLUDED.source_url IS NULL AND EXCLUDED.source_page_url IS NULL
                                 THEN shinsas.source_page_url ELSE EXCLUDED.source_page_url END,
+                            -- 只升不降，簡略資料不會把階段降回去
+                            info_stage = GREATEST(shinsas.info_stage, EXCLUDED.info_stage),
                             updated_at = CURRENT_TIMESTAMP
                         RETURNING id, name, location, start_at
                     )
