@@ -20,6 +20,8 @@ class ShinsaItem(scrapy.Item):
     federation_name = scrapy.Field()
     source_url = scrapy.Field()
     source_page_url = scrapy.Field()
+    # 資訊階段：0 = 大表／細項，1 = 要項已發布；沒給值時寫入 0
+    info_stage = scrapy.Field()
 
     ranks = scrapy.Field()
     # 原始段位文字，只供警告使用，不寫入資料庫

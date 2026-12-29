@@ -99,7 +99,8 @@ class ShinsaToriPipeline:
                         federation_id,
                         kyudojo_id,
                         source_url,
-                        source_page_url
+                        source_page_url,
+                        info_stage
                     )
                     VALUES (
                         %s, %s, %s, %s, %s, %s,
@@ -114,7 +115,7 @@ class ShinsaToriPipeline:
                             ORDER BY similarity(k.name, tmp.loc) DESC
                             LIMIT 1
                         ),
-                        %s, %s
+                        %s, %s, %s
                     )
                     ON CONFLICT (name, location, start_at)
                     DO UPDATE SET
@@ -128,6 +129,8 @@ class ShinsaToriPipeline:
                         source_page_url = CASE
                             WHEN EXCLUDED.source_url IS NULL AND EXCLUDED.source_page_url IS NULL
                             THEN shinsas.source_page_url ELSE EXCLUDED.source_page_url END,
+                        -- 只升不降，簡略資料不會把階段降回去
+                        info_stage = GREATEST(shinsas.info_stage, EXCLUDED.info_stage),
                         updated_at = CURRENT_TIMESTAMP
                     RETURNING id;
                 """
@@ -143,7 +146,8 @@ class ShinsaToriPipeline:
                     item['federation_name'],
                     # 統一成編碼後的網址，與 PDF 下載流程的格式一致；已編碼的不會重複編碼
                     safe_url_string(item.get('source_url') or '') or None,
-                    safe_url_string(item.get('source_page_url') or '') or None
+                    safe_url_string(item.get('source_page_url') or '') or None,
+                    item.get('info_stage') or 0
                 ))
 
                 actual_shinsa_id = cur.fetchone()[0]
