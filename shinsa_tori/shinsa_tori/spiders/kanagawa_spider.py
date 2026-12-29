@@ -75,6 +75,18 @@ class KanagawaSpider(scrapy.Spider):
         shinsas_df['day'] = pd.to_numeric(extracted_date['day'], errors='coerce')
 
         if 'ranks' in shinsas_df.columns:
+            # 合併的種別格跨不同日期時，逐行對應到各列；同一天多會場則整格共用
+            merged_cells = shinsas_df['ranks'].notna().cumsum()
+            for _, rows in shinsas_df.groupby(merged_cells):
+                if rows['date'].nunique() < 2:
+                    continue
+
+                lines = str(rows['ranks'].iloc[0]).split('\n')
+                if len(lines) == len(rows):
+                    shinsas_df.loc[rows.index, 'ranks'] = lines
+                else:
+                    self.logger.warning(f"種別格跨不同日期但行數不符，整格共用，請對照原文: {lines} | {rows['date'].tolist()}")
+
             shinsas_df['ranks'] = shinsas_df['ranks'].ffill()
 
         if 'note' in shinsas_df.columns:
