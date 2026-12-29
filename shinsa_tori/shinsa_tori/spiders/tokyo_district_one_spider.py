@@ -4,13 +4,9 @@ import pandas as pd
 
 from shinsa_tori.items import ShinsaItem
 from shinsa_tori.utils import (
-    MAX_LOCAL_RANK,
-    RANK_VALUE,
-    RANK_NAMES,
     ShinsaData,
     ShinsaEntity,
     DeliveryMethodParser,
-    RankParser,
     ShinsaYearParser,
     PDFLoader,
     PDFDataCleaner
@@ -78,22 +74,9 @@ class TokyoDistrictOneSpider(scrapy.Spider):
         type_column_name = type_column[0]
         df = df[df[type_column_name].str.contains('地方審査', na=False)]
 
-        rankParser = RankParser()
         shinsa_dicts = []
 
         for row in df.to_dict(orient='records'):
-            rank_dicts = []
-
-            # 產生段位 columns
-            for rank in RANK_NAMES:
-                row[rank] = ''
-
-            for rank in RANK_NAMES:
-                row[rank] = RANK_VALUE
-
-                if rank == MAX_LOCAL_RANK:
-                    break
-
             shinsa_data = ShinsaData(
                 name = str(row.get('name', '')).strip(),
                 location = str(row.get('location', '')).strip(),
@@ -107,8 +90,6 @@ class TokyoDistrictOneSpider(scrapy.Spider):
                 delivery_method_parser = DeliveryMethodParser
             )
 
-            rank_dicts.extend(rankParser.parse_row(row))
-
             shinsa_dict = {
                 'name': shinsa.name,
                 'type': shinsa.type,
@@ -118,7 +99,8 @@ class TokyoDistrictOneSpider(scrapy.Spider):
                 'note': shinsa.note,
                 'federation_name': FEDERATION_NAME,
 
-                'ranks': rank_dicts
+                # 行事予定表沒有寫段位，留空由 pipeline 警告，等要項再補
+                'ranks': []
             }
 
             shinsa_dicts.append(shinsa_dict)
