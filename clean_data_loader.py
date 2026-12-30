@@ -258,6 +258,8 @@ def load_all_clean_data():
                             -- 只升不降，簡略資料不會把階段降回去
                             info_stage = GREATEST(shinsas.info_stage, EXCLUDED.info_stage),
                             updated_at = CURRENT_TIMESTAMP
+                        -- 現有資料的資訊階段較高時整筆不更新；沒有回傳 id，後面的段位步驟也不會動到
+                        WHERE EXCLUDED.info_stage >= shinsas.info_stage
                         RETURNING id, name, location, start_at
                     )
                     INSERT INTO temp_upserted_results SELECT id, name, location, start_at FROM upsert_action;
@@ -267,6 +269,21 @@ def load_all_clean_data():
                 # 取得本次處理的總筆數統計
                 cur.execute("SELECT COUNT(*) FROM temp_upserted_results;")
                 upserted_count = cur.fetchone()[0]
+
+                # 列出因現有資料階段較高而跳過的審查
+                cur.execute(r"""
+                    SELECT s.name, s.location, s.start_at, t.info_stage, s.info_stage
+                    FROM temp_shinsa_prepared t
+                    JOIN shinsas s
+                      ON s.name = t.name AND s.location = t.location AND s.start_at = t.start_at
+                    WHERE t.info_stage < s.info_stage
+                    ORDER BY s.start_at, s.name;
+                """)
+                skipped_rows = cur.fetchall()
+                for name, location, start_at, new_stage, current_stage in skipped_rows:
+                    logger.info(f"Lower info stage skipped | File: '{filename}' | {name} | {location} | {start_at} | Stage: {new_stage} < {current_stage}")
+                if skipped_rows:
+                    logger.info(f"Skipped {len(skipped_rows)} records with a lower info stage in file: '{filename}'")
 
                 # 建立用於清洗 shinsas, ranks 多對多關係的外鍵安全對齊暫存表
                 cur.execute(r"""
