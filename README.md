@@ -23,7 +23,7 @@
 
 直接寫入是早期的做法，之後會逐步移到完整管線；新增的爬蟲一律使用完整管線。東京第三地區已有爬蟲，但尚未收錄資料。
 
-## 管線流程
+## 資料流程
 
 ```text
 爬蟲下載 PDF → pdf_extractor → raw_data_transformer → clean_data_loader → PostgreSQL
