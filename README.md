@@ -18,12 +18,12 @@
 
 | 寫入方式 | 地區 |
 |---|---|
-| 完整管線 | 北海道（札幌）、千葉、福岡 |
+| 完整流程 | 北海道（札幌）、千葉、福岡 |
 | 爬蟲直接寫入資料庫 | 東京（第一、第二地區）、神奈川、石川、愛知、大阪、高知、鹿兒島 |
 
-直接寫入是早期的做法，之後會逐步移到完整管線；新增的爬蟲一律使用完整管線。東京第三地區已有爬蟲，但尚未收錄資料。
+直接寫入是早期的做法，之後會逐步移到完整流程；新增的爬蟲一律使用完整流程。東京第三地區已有爬蟲，但尚未收錄資料。
 
-## 管線流程
+## 資料流程
 
 ```text
 爬蟲下載 PDF → pdf_extractor → raw_data_transformer → clean_data_loader → PostgreSQL
@@ -85,7 +85,7 @@
 
    這個指令會直接修改資料庫結構，請只對本機資料庫執行。
 
-5. 下載 PDF，再執行管線（以千葉為例）
+5. 下載 PDF，再執行後續階段（以千葉為例）
 
    ```bash
    cd shinsa_tori
@@ -102,7 +102,7 @@
 |---|---|---|
 | `poetry run scrapy list` | 列出所有爬蟲 | `shinsa_tori/` |
 | `poetry run scrapy crawl <名稱>` | 執行一支爬蟲 | `shinsa_tori/` |
-| `poetry run python main.py <地區>` | 執行管線的第 2～4 階段：`chiba`、`fukuoka`、`hokkaido` | 專案根目錄 |
+| `poetry run python main.py <地區>` | 執行資料流程的第 2～4 階段：`chiba`、`fukuoka`、`hokkaido` | 專案根目錄 |
 | `poetry run python main.py --all` | 依序執行以上三個地區 | 專案根目錄 |
 
 直接寫入資料庫的爬蟲，執行 `scrapy crawl` 就會更新資料庫，請先確認 `env/.env` 指向正確的資料庫。

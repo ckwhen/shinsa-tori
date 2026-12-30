@@ -1,6 +1,6 @@
-# 管線設定說明
+# 資料流程設定說明
 
-`config.yaml` 是完整管線的設定檔，決定各地區的 PDF 表格要怎麼轉成審查資料。
+`config.yaml` 是完整流程的設定檔，決定各地區的 PDF 表格要怎麼轉成審查資料。
 
 目前設定了 3 個地區：千葉（`chiba`）、福岡（`fukuoka`）、北海道札幌（`hokkaido`）。
 
@@ -17,7 +17,7 @@
 | `raw_data_transformer` | `downloads/raw/{年}_{地區}_{網址雜湊}.csv` | `outputs/{年}_{地區}_shinsas.csv` |
 | `clean_data_loader` | `outputs/*_shinsas.csv` | 資料庫 |
 
-以上路徑都在 `shinsa_tori/` 底下。設定裡的路徑以專案根目錄為起點，所以請在根目錄執行管線。
+以上路徑都在 `shinsa_tori/` 底下。設定裡的路徑以專案根目錄為起點，所以請在根目錄執行。
 
 ## global：共用路徑
 
