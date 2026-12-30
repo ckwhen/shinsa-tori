@@ -132,6 +132,8 @@ class ShinsaToriPipeline:
                         -- 只升不降，簡略資料不會把階段降回去
                         info_stage = GREATEST(shinsas.info_stage, EXCLUDED.info_stage),
                         updated_at = CURRENT_TIMESTAMP
+                    -- 現有資料的資訊階段較高時整筆不更新，也不會回傳 id
+                    WHERE EXCLUDED.info_stage >= shinsas.info_stage
                     RETURNING id;
                 """
                 cur.execute(upsert_shinsa_sql, (
@@ -150,9 +152,17 @@ class ShinsaToriPipeline:
                     item.get('info_stage') or 0
                 ))
 
-                actual_shinsa_id = cur.fetchone()[0]
+                upserted_row = cur.fetchone()
+                if upserted_row is None:
+                    # 沒有寫入任何資料，段位也不動
+                    conn.commit()
+                    logger.info(
+                        f"Lower info stage skipped | {item['name']} | {item.get('location')} | {item['start_at']} | "
+                        f"Stage: {item.get('info_stage') or 0}"
+                    )
+                    return item
 
-                self._sync_ranks(cur, actual_shinsa_id, item)
+                self._sync_ranks(cur, upserted_row[0], item)
 
             conn.commit()
             spider.logger.info(f"✨ [純 SQL 同步成功] {item['name']} ({item['start_at']})")
