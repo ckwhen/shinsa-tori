@@ -1,87 +1,113 @@
-# SHINSA TORI 管理設定檔
+# 管線設定說明
 
-本資料夾為管理中央系統配置、ETL 管線、以及 Spider 爬蟲運作所需要的參數設定說明
+`config.yaml` 是完整管線的設定檔，決定各地區的 PDF 表格要怎麼轉成審查資料。
 
----
+目前設定了 3 個地區：千葉（`chiba`）、福岡（`fukuoka`）、北海道札幌（`hokkaido`）。
 
-## 目錄
-- [1. 全域與縣市配置說明](#1-全域與縣市配置說明)
-  - [全域共享區塊 (global)](#全域共享區塊-global)
-  - [縣市特化區塊](#縣市特化區塊)
-- [2. 設定範例](#2-設定範例)
+**不在這裡設定的部分**
 
-## 1. 全域與縣市配置說明
+- 爬蟲不讀這份設定。下載位置寫在 `shinsa_tori/shinsa_tori/settings.py` 的 `FILES_STORE`。
+- 直接寫入資料庫的地區（東京、神奈川、石川、愛知、大阪、高知、鹿兒島）不使用這份設定。
 
-### 全域共享區塊 (global)
-主要提供給 47 個縣市任務進行繼承與對齊的通用參數，內部採用 YAML 錨點機制
+## 檔案位置
 
-| Name | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `input_folder` | String | `shinsa_tori/downloads` | `spider`與`extractor`的儲存位置 |
-| `output_folder` | String | `shinsa_tori/outputs` | `transformer` 清洗後的儲存位置 |
+| 階段 | 讀取 | 產出 |
+|---|---|---|
+| `pdf_extractor` | `downloads/full/{年}_{地區}_{網址雜湊}.pdf` | `downloads/raw/`，與 PDF 同名的 `.csv` |
+| `raw_data_transformer` | `downloads/raw/{年}_{地區}_{網址雜湊}.csv` | `outputs/{年}_{地區}_shinsas.csv` |
+| `clean_data_loader` | `outputs/*_shinsas.csv` | 資料庫 |
 
-### 縣市特化區塊
-每個縣市皆為獨立的頂層任務鍵值（如 `tokyo:`）。各縣市可利用星號 (`*`) 直接繼承 `global` 的路徑設定，並宣告特化的執行邏輯
+以上路徑都在 `shinsa_tori/` 底下。設定裡的路徑以專案根目錄為起點，所以請在根目錄執行管線。
 
-| Name | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `federation_name` | String | 無 | 為該縣市的弓道連盟日文名稱 |
-| `extract` | Dictionary | 參閱下方 `Extract 子配置說明` | 將 `spider` 下載下來的檔案提取成初步的 `*_raw.csv` |
-| `transform` | Dictionary | 參閱下方 `Transform 子配置說明` | 將 `*_raw.csv` 清洗成符合 Database 的資料格式 `*_shinsas.csv` |
+## global：共用路徑
 
----
+| 名稱 | 目前的值 | 用途 |
+|---|---|---|
+| `input_folder` | `./shinsa_tori/downloads` | 下載資料夾，`pdf_extractor` 會讀取其中的 `full/`，並寫入 `raw/` |
+| `raw_folder` | `./shinsa_tori/downloads/raw` | 擷取出的 CSV，`raw_data_transformer` 從這裡讀取 |
+| `output_folder` | `./shinsa_tori/outputs` | 整理後的 CSV，`clean_data_loader` 從這裡讀取 |
 
-#### Extract 子配置說明 (`extract:`)
-定義 Spiders 在抽取目標網頁時的防禦參數、URL 進入點以及 HTML/PDF 的解析特化規則。
+各地區用 YAML 錨點（`*base_input`、`*base_raw`、`*base_output`）引用這些路徑，不要各自寫死。
 
-| Name | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `download_folder` | String | `*base_input` | 目標連盟的審查 HTML/PDF 檔案下載進入點 |
+## 地區設定
 
----
+每個地區是一個頂層名稱，例如 `chiba:`。
 
-#### Transform 子配置說明 (`transform:`)
-定義清理管線在將 `*_raw.csv` 轉化為標準化落盤數據時的校準規則與安全熔斷表。
+| 名稱 | 說明 |
+|---|---|
+| `federation_name` | 連盟的日文名稱，必須與資料庫 `federations.name` 完全相同 |
+| `extract.download_folder` | 固定使用 `*base_input` |
+| `transform` | 整理規則，見下表 |
 
-| Name | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `input_folder`| String | `*base_input` | 繼承自 `global`，指定原始 `*_raw.csv` 檔案的輸入目錄 |
-| `output_folder` | String | `*base_output` | 繼承自 `global`，指定清洗後 `*_shinsas.csv` 檔案的輸出目錄 |
-| `allow_keywords` | List | `[]` | 白名單防禦：包含列表中的關鍵字（如：審査），會保留該筆資料 |
-| `ignore_keywords` | List | `[]` | 黑名單防禦：若包含列表中的過濾關鍵字（如：取消、延期），該筆資料將被剔除 |
-| `ffill_columns` | List | `[]` | 前向/向下填充欄位：指定需要執行 `Pandas .ffill()` 的欄位（如日期、地點），用以補齊跨行合併（Rowspan）產生的缺失值 |
-| `shinsa_columns_map` | Dictionary | `{}` | 欄位對齊映射表：將網頁解析出的多變欄位名稱（如 "日時", "場所"）重新命名對齊為資料庫標準欄位 |
-| `ranks_setup` | Dictionary | `{}` | 段位解析子配置：特殊複雜欄位型態，用於提取、拆分與過濾審查的段位與級位規格，詳細配置見下表 |
+### transform
 
-#### Transform - ranks_setup 配置說明
-專注於解析網頁或 PDF 中結構複雜的「審査段位/級位」字串（例如從 "五段・六段・七段" 中動態提取出獨立的級別清單）。
+PDF 表格擷取後，欄位依序叫做 `col_0`～`col_9`。
 
-| Name | Type | Default | Options | Description |
-| :--- | :--- | :--- | :--- | :--- |
-| `source_column`| String | 無 | 無 | 指定要交由正規表示式（Regex）提取段位資訊的目標欄位名稱（如：ranks_str）。 |
-| `parse_type` | String | 無 | `peer_to_peer`: 點對點直接映射。將字串直接比對並轉化為單一或獨立列表。<br>`range`: 區間展開模式。識別起迄符號（如 〜, -），將「初段〜三段」自動向量化展開為 ['初段', '二段', '三段']。<br>`hybrid`: 混合模式。同時支援點對點與區間展開的複合字串（如：「初段・三段〜五段」）。 | 核心解析策略分支，必須指定為 `Options` 3 種模式之一 |
-| `text_regexs` | List | `[]` | 無 | 內容為正則表達式字串，用以對審查種別作初步的擷取和過濾 |
+| 名稱 | 預設 | 說明 |
+|---|---|---|
+| `input_folder` | 無，必須設定 | 固定使用 `*base_raw` |
+| `output_folder` | 無，必須設定 | 固定使用 `*base_output` |
+| `date_extract_type` | 無，必須設定 | 日期格式，見下方 |
+| `ffill_columns` | `[]` | 需要向下填補的欄位，用來補齊跨列合併的儲存格。使用 `col_N` 名稱 |
+| `shinsa_columns_map` | `{}` | 把 `col_N` 改成標準名稱：`name`、`location`、`start_at`，或 `month` 和 `day` |
+| `allow_keywords` | `[]` | 只保留包含任一關鍵字的列；空白代表全部保留 |
+| `ignore_keywords` | `[]` | 移除包含任一關鍵字的列，在 `allow_keywords` 之後執行 |
+| `note_columns_map` | `{}` | 要放進備註的欄位與標籤，例如 `col_4: "支部締切"`。已改名的欄位使用新名稱 |
+| `ranks_setup` | `{}` | 段位規則，見下方 |
 
-## 2. 設定範例
+關鍵字會比對整列的所有欄位，並當成正規表示式處理，因此 `(`、`.` 等符號需要跳脫。
 
-### 全域共享區塊 (global)
+### date_extract_type
+
+| 值 | 適用格式 | 需要的欄位 |
+|---|---|---|
+| `combined_text` | 月日在同一格，例如 `4月19日 (日)` | `start_at` |
+| `split_columns` | 月、日分成兩格 | `month` 和 `day` |
+
+年份來自檔名，並依日本年度計算：1～3 月算隔年。
+
+### ranks_setup
+
+| 名稱 | 說明 |
+|---|---|
+| `source_column` | 含有段位文字的欄位，使用改名後的名稱 |
+| `text_regexs` | 從文字中取出段位部分的正規表示式，依序嘗試，第一個符合的優先；都不符合時使用整段文字。用 `(?P<ranks_text>...)` 標出要取的部分 |
+| `parse_type` | 解析方式，見下表 |
+
+| `parse_type` | 適用格式 | 例子 | 結果 |
+|---|---|---|---|
+| `peer_to_peer` | 逐一列出 | `無指定・初段・参段` | 無指定、初段、参段 |
+| `range` | 一個範圍 | `初段〜参段` | 初段、弐段、参段 |
+| `hybrid` | 列出與範圍混用 | `無指定・弐段〜四段` | 無指定、弐段、参段、四段 |
+
+- **支援的段位**：無指定、初段、弐段、参段、四段、五段，以及簡寫「無、初、弐、参、四、五」。「二段」「三段」和六段以上不支援。
+- **範圍符號**：`~`、`～`、`〜`、`-`。
+- **級**：併入「無指定」。原文只寫級、沒有寫無指定時會警告。
+- **無法辨識的文字**：不猜測，略過並寫入警告。完全沒有可辨識的段位時留空。
+
+## 新增地區
+
+1. 爬蟲輸出 `DocumentItem`，`title` 使用地區名稱，例如 `chiba`。
+2. 在 `config.yaml` 新增同名的設定。
+3. 把名稱加入 `main.py` 的 `PREFECTURES`，`--all` 才會執行。
+
+## 範例
+
+福岡的完整設定：
 
 ```yaml
 global:
   input_folder: &base_input "./shinsa_tori/downloads"
+  raw_folder: &base_raw "./shinsa_tori/downloads/raw"
   output_folder: &base_output "./shinsa_tori/outputs"
-```
 
-### 縣市特化區塊
-
-```yaml
 fukuoka:
   federation_name: "福岡県弓道連盟"
   extract:
     download_folder: *base_input
 
   transform:
-    input_folder: *base_input
+    input_folder: *base_raw
     output_folder: *base_output
     date_extract_type: "split_columns"
     allow_keywords:
